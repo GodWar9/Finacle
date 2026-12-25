@@ -1,6 +1,7 @@
+from unittest.mock import AsyncMock
+
 import grpc
 import pytest
-from unittest.mock import AsyncMock
 
 from app.routes.transactions import call_with_retry
 

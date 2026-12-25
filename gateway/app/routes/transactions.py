@@ -34,7 +34,7 @@ async def call_with_retry(operation, request):
                     detail="ledger serialization retries exhausted",
                     headers={"Retry-After": "1"},
                 ) from exc
-            delay = random.uniform(0.5, 1.5) * 0.025 * (2 ** attempt)
+            delay = random.uniform(0.5, 1.5) * 0.025 * (2**attempt)
             logger.warning("grpc_aborted_retry", attempt=attempt + 1, delay=delay)
             await asyncio.sleep(delay)
 
