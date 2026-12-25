@@ -198,3 +198,23 @@ TEST(MatcherTest, RejectsCurrencyMismatchAndAmbiguousLedgerReference) {
     EXPECT_THROW(matcher.reconcile({ledger}, {bank}, "batch"), std::invalid_argument);
     EXPECT_THROW(matcher.reconcile({ledger, ledger}, {ledger}, "batch"), std::invalid_argument);
 }
+
+TEST(MatcherTest, LargeInputCountsEveryDuplicate) {
+    constexpr size_t rows = 100000;
+    std::vector<recon::SettlementRecord> ledger, bank;
+    ledger.reserve(rows);
+    bank.reserve(rows + 1);
+    for (size_t i = 0; i < rows; ++i) {
+        auto ref = "ORDER_" + std::to_string(i);
+        ledger.push_back(make_record(ref, 100, "POSTED", recon::Source::LEDGER));
+        bank.push_back(make_record(ref, 100, "POSTED", recon::Source::BANK_FILE));
+    }
+    bank.push_back(bank.front());
+    recon::Matcher matcher(recon::MatchConfig{});
+    auto exceptions = matcher.reconcile(ledger, bank, "large");
+    ASSERT_EQ(exceptions.size(), 2);
+    for (const auto& exception : exceptions) {
+        EXPECT_EQ(exception.type, recon::ExceptionType::DUPLICATE);
+        EXPECT_EQ(exception.bank_reference, "ORDER_0");
+    }
+}

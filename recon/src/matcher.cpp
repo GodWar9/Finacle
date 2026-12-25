@@ -129,16 +129,15 @@ void Matcher::reconcile_parallel(
         });
     #endif
     
+    std::unordered_map<std::string, size_t> reference_counts;
+    reference_counts.reserve(bank_records.size());
+    for (const auto& bank_row : bank_records) {
+        ++reference_counts[bank_row.external_reference];
+    }
     for (const auto& bank_row : bank_records) {
         auto it = ledger_index.find(bank_row.external_reference);
-        if (it != ledger_index.end()) {
-            int64_t count = 0;
-            for (const auto& b : bank_records) {
-                if (b.external_reference == bank_row.external_reference) count++;
-            }
-            if (count > 1) {
-                push_exception(exceptions, exceptions_mutex, ExceptionType::DUPLICATE, bank_row, *it->second);
-            }
+        if (it != ledger_index.end() && reference_counts.at(bank_row.external_reference) > 1) {
+            push_exception(exceptions, exceptions_mutex, ExceptionType::DUPLICATE, bank_row, *it->second);
         }
     }
 }
