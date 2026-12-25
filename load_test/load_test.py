@@ -1,5 +1,7 @@
 import argparse
 import asyncio
+import hashlib
+import os
 import statistics
 import sys
 import time
@@ -25,14 +27,17 @@ async def post_transaction(
     base_url: str,
     account_ids: list[str],
     idempotency_key: str | None = None,
-    api_key: str = "sk_test_demo:demo-merchant",
+    api_key: str | None = None,
 ) -> dict:
+    api_key = api_key or os.getenv("LOAD_TEST_API_KEY")
+    if not api_key:
+        raise ValueError("An API key is required via --api-key or LOAD_TEST_API_KEY")
     if idempotency_key is None:
         idempotency_key = str(uuid.uuid4())
 
     payload = {
         "transaction_type": "PAYMENT",
-        "reference_id": f"order_{uuid.uuid4().hex[:8]}",
+        "reference_id": f"order_{hashlib.sha256(idempotency_key.encode()).hexdigest()[:20]}",
         "entries": [
             {
                 "account_id": account_ids[0],
@@ -84,7 +89,7 @@ async def run_load_test(
     num_requests: int,
     concurrency: int,
     reuse_keys: bool = False,
-    api_key: str = "sk_test_demo:demo-merchant",
+    api_key: str | None = None,
 ) -> LoadTestResult:
     semaphore = asyncio.Semaphore(concurrency)
     latencies = []
@@ -171,7 +176,7 @@ def print_results(result: LoadTestResult):
 
 
 async def test_idempotency_replay(
-    base_url: str, account_ids: list[str], api_key: str = "sk_test_demo:demo-merchant"
+    base_url: str, account_ids: list[str], api_key: str | None = None
 ):
     print("\nTesting idempotency replay...")
     idempotency_key = str(uuid.uuid4())
@@ -195,7 +200,7 @@ async def test_concurrent_same_account(
     base_url: str,
     account_ids: list[str],
     num_concurrent: int,
-    api_key: str = "sk_test_demo:demo-merchant",
+    api_key: str | None = None,
 ):
     print(f"\nTesting {num_concurrent} concurrent transactions to same account...")
 
@@ -228,13 +233,15 @@ async def main():
     )
     parser.add_argument(
         "--api-key",
-        default="sk_test_demo:demo-merchant",
-        help="X-API-Key value (key:merchant)",
+        default=os.getenv("LOAD_TEST_API_KEY"),
+        help="Raw X-API-Key value (or LOAD_TEST_API_KEY)",
     )
     parser.add_argument("--account1", help="First account UUID")
     parser.add_argument("--account2", help="Second account UUID")
     args = parser.parse_args()
 
+    if not args.api_key:
+        parser.error("--api-key or LOAD_TEST_API_KEY is required")
     if not args.account1 or not args.account2:
         print("Error: --account1 and --account2 are required")
         return
