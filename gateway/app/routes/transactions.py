@@ -1,3 +1,5 @@
+import asyncio
+import random
 from uuid import UUID
 
 import grpc
@@ -16,6 +18,25 @@ from app.models.schemas import (
 
 logger = structlog.get_logger()
 router = APIRouter(prefix="/api/v1", tags=["transactions"])
+
+
+async def call_with_retry(operation, request):
+    max_attempts = 3
+    for attempt in range(max_attempts):
+        try:
+            return await operation(request)
+        except grpc.RpcError as exc:
+            if exc.code() != grpc.StatusCode.ABORTED:
+                raise
+            if attempt == max_attempts - 1:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="ledger serialization retries exhausted",
+                    headers={"Retry-After": "1"},
+                ) from exc
+            delay = random.uniform(0.5, 1.5) * 0.025 * (2 ** attempt)
+            logger.warning("grpc_aborted_retry", attempt=attempt + 1, delay=delay)
+            await asyncio.sleep(delay)
 
 
 @router.post("/transactions", response_model=PostTransactionResponse, status_code=status.HTTP_201_CREATED)
@@ -46,30 +67,22 @@ async def post_transaction(
         narrative=req.narrative or "",
     )
 
-    max_retries = 3
-    for attempt in range(max_retries):
-        try:
-            resp = await client.post_transaction(grpc_req)
-            return PostTransactionResponse(
-                transaction_id=UUID(resp.transaction_id),
-                status=resp.status,
-                posted_at_unix_ms=resp.posted_at_unix_ms,
-            )
-        except grpc.RpcError as e:
-            if e.code() == grpc.StatusCode.ABORTED and attempt < max_retries - 1:
-                logger.warning("grpc_aborted_retry", attempt=attempt + 1, error=str(e), merchant_id=merchant_id)
-                continue
-            elif e.code() == grpc.StatusCode.ALREADY_EXISTS:
-                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=e.details())
-            elif e.code() == grpc.StatusCode.NOT_FOUND:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=e.details())
-            elif e.code() == grpc.StatusCode.INVALID_ARGUMENT:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.details())
-            else:
-                logger.error("grpc_error", error=str(e), code=e.code(), merchant_id=merchant_id)
-                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"ledger core error: {e.details()}")
-
-    raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="max retries exceeded")
+    try:
+        resp = await call_with_retry(client.post_transaction, grpc_req)
+        return PostTransactionResponse(
+            transaction_id=UUID(resp.transaction_id),
+            status=resp.status,
+            posted_at_unix_ms=resp.posted_at_unix_ms,
+        )
+    except grpc.RpcError as e:
+        if e.code() == grpc.StatusCode.ALREADY_EXISTS:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=e.details())
+        if e.code() == grpc.StatusCode.NOT_FOUND:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=e.details())
+        if e.code() == grpc.StatusCode.INVALID_ARGUMENT:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.details())
+        logger.error("grpc_error", error=str(e), code=e.code(), merchant_id=merchant_id)
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"ledger core error: {e.details()}")
 
 
 @router.get("/accounts/{account_id}/balance", response_model=GetBalanceResponse)
@@ -113,7 +126,7 @@ async def reverse_transaction(
     )
 
     try:
-        resp = await client.reverse_transaction(grpc_req)
+        resp = await call_with_retry(client.reverse_transaction, grpc_req)
         return PostTransactionResponse(
             transaction_id=UUID(resp.transaction_id),
             status=resp.status,

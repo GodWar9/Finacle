@@ -84,13 +84,7 @@ impl LedgerCore for LedgerGrpcServer {
                 "idempotency conflict: {}",
                 key
             ))),
-            Err(LedgerError::Database(e)) => {
-                if e.to_string().contains("serialization_failure") {
-                    Err(Status::aborted("serialization failure, retry"))
-                } else {
-                    Err(Status::internal(format!("database error: {}", e)))
-                }
-            }
+            Err(LedgerError::Database(e)) => Err(database_status(&e)),
             Err(e) => Err(Status::internal(format!("internal error: {}", e))),
         }
     }
@@ -156,8 +150,22 @@ impl LedgerCore for LedgerGrpcServer {
                 "idempotency conflict: {}",
                 key
             ))),
+            Err(LedgerError::Database(e)) => Err(database_status(&e)),
             Err(e) => Err(Status::internal(format!("internal error: {}", e))),
         }
+    }
+}
+
+fn is_serialization_failure(code: Option<&str>) -> bool {
+    code == Some("40001")
+}
+
+fn database_status(error: &sqlx::Error) -> Status {
+    let code = error.as_database_error().and_then(|e| e.code());
+    if is_serialization_failure(code.as_deref()) {
+        Status::aborted("serialization failure, retry")
+    } else {
+        Status::internal(format!("database error: {}", error))
     }
 }
 
@@ -302,5 +310,17 @@ mod tenant_tests {
             .unwrap()
             .into_inner();
         assert_eq!(balance.balance_minor, 0);
+    }
+}
+
+#[cfg(test)]
+mod serialization_tests {
+    use super::*;
+
+    #[test]
+    fn only_serialization_failure_is_retryable() {
+        assert!(is_serialization_failure(Some("40001")));
+        assert!(!is_serialization_failure(Some("23505")));
+        assert!(!is_serialization_failure(None));
     }
 }
