@@ -9,16 +9,11 @@ settings = get_settings()
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
-    """Token-bucket rate limiter backed by Redis.
+    """Fixed-window rate limiter backed by Redis.
 
-    Uses ``INCR`` + ``EXPIRE`` so the fast-path is a single round-trip and
-    the mock ``redis.incr`` in the test suite can verify call patterns.
-
-    Behaviour:
-    * Each merchant gets a bucket of ``rate_limit_per_sec`` tokens.
-    * Tokens refill at 1 token per second (``EXPIRE`` resets the window).
-    * Burst is bounded by the bucket capacity (no 2x burst at window edges
-      like a fixed-window counter).
+    Each authenticated merchant gets a counter that expires one second after
+    its first increment. Requests above the configured limit are rejected.
+    The first increment and expiry are separate Redis operations.
     """
 
     def __init__(self, app, redis_client: redis.Redis = None):
