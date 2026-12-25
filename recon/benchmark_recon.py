@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 RECON_ENGINE = os.environ.get("RECON_ENGINE_PATH", "./recon_engine")
@@ -94,7 +95,7 @@ def run_recon(ledger_path: str, bank_path: str, batch_id: str, tmpdir: str) -> d
         env["DATABASE_URL"] = "postgresql://ledger_app:dev_only@localhost:5432/ledger"
 
     t0 = time.perf_counter()
-    result = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=600)
+    result = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=600, check=True)
     elapsed = time.perf_counter() - t0
 
     return {
@@ -118,7 +119,7 @@ def main():
 
     times = []
     for i in range(args.runs):
-        batch_id = f"bench-{i:03d}"
+        batch_id = str(uuid.uuid4())
         with tempfile.TemporaryDirectory() as tmpdir:
             ledger_path, bank_path, expected_exc = generate_files(args.rows, args.exception_rate, tmpdir)
             stats = run_recon(ledger_path, bank_path, batch_id, tmpdir)
